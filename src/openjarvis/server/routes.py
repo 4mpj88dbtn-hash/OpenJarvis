@@ -1248,6 +1248,11 @@ async def list_models(request: Request) -> ModelListResponse:
     # picker lands on whatever the engine happens to list first (e.g. a 1B
     # model) instead of [intelligence] default_model.
     active_model = getattr(request.app.state, "model", "")
+    if not model_ids and active_model in known_models and is_cloud_model(active_model):
+        # A cloud-only server (such as the Render Blueprint) has no installed
+        # models. Without its configured model here, the web UI cannot select
+        # one and never enables sending.
+        model_ids = [active_model]
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
 

@@ -268,6 +268,12 @@ interface AppState {
   setModelLoading: (loading: boolean) => void;
 }
 
+/** On a phone both side panels cover the chat, so they start closed there. */
+const startsWide = (): boolean =>
+  typeof window === 'undefined'
+  || typeof window.matchMedia !== 'function'
+  || window.matchMedia('(min-width: 768px)').matches;
+
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
   const convList = Object.values(initial.conversations).sort(
@@ -292,8 +298,8 @@ export const useAppStore = create<AppState>((set, get) => {
     settings: loadSettings(),
 
     commandPaletteOpen: false,
-    sidebarOpen: true,
-    systemPanelOpen: true,
+    sidebarOpen: startsWide(),
+    systemPanelOpen: startsWide(),
 
     optInEnabled: localStorage.getItem(OPTIN_KEY) === 'true',
     optInDisplayName: localStorage.getItem(OPTIN_NAME_KEY) || '',

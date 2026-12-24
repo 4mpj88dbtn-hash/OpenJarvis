@@ -252,3 +252,43 @@ describe('autoplay gating', () => {
     ).toBe(false);
   });
 });
+
+describe('device voice fallback', () => {
+  const spoken: { text: string; onend: (() => void) | null }[] = [];
+
+  beforeEach(() => {
+    spoken.length = 0;
+    vi.stubGlobal('SpeechSynthesisUtterance', class {
+      onend: (() => void) | null = null;
+      constructor(public text: string) {}
+    });
+    vi.stubGlobal('navigator', { language: 'es-MX' });
+    vi.stubGlobal('window', {
+      speechSynthesis: {
+        cancel: vi.fn(),
+        getVoices: () => [],
+        speak: (u: { text: string; onend: (() => void) | null }) => spoken.push(u),
+      },
+    });
+  });
+
+  it('reads the reply on the device when the server cannot, and stops asking it', async () => {
+    synth.mockRejectedValue(new Error('Speech synthesis failed'));
+    await useTtsStore.getState().speak('a', 'Hola');
+    expect(spoken.map((u) => u.text)).toEqual(['Hola']);
+    expect(useTtsStore.getState().state).toBe('speaking');
+
+    spoken[0].onend?.();
+    expect(useTtsStore.getState()).toMatchObject({ state: 'idle', error: null });
+
+    await useTtsStore.getState().speak('b', 'Otra');
+    expect(spoken.map((u) => u.text)).toEqual(['Hola', 'Otra']);
+    expect(synth).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays available without a server voice', async () => {
+    health.mockResolvedValue({ available: false });
+    await useTtsStore.getState().ensureHealth();
+    expect(useTtsStore.getState().available).toBe(true);
+  });
+});

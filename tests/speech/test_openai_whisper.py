@@ -61,3 +61,23 @@ def test_openai_whisper_health_no_key():
         backend._client = None
         backend._api_key = ""
         assert backend.health() is False
+
+
+@pytest.mark.parametrize(
+    ("configured", "model", "response_format"),
+    [("", "gpt-transcribe", "json"), ("whisper-1", "whisper-1", "verbose_json")],
+)
+def test_openai_transcription_model(monkeypatch, configured, model, response_format):
+    monkeypatch.setenv("OPENJARVIS_OPENAI_STT_MODEL", configured)
+    client = MagicMock()
+    client.audio.transcriptions.create.return_value = MagicMock(
+        spec=["text"], text="Hola"
+    )
+    with patch("openjarvis.speech.openai_whisper.OpenAI", return_value=client):
+        result = OpenAIWhisperBackend(api_key="test-key").transcribe(
+            b"audio", language="es"
+        )
+
+    kwargs = client.audio.transcriptions.create.call_args.kwargs
+    assert (kwargs["model"], kwargs["response_format"]) == (model, response_format)
+    assert (result.text, result.language, result.duration_seconds) == ("Hola", "es", 0)

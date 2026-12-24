@@ -196,3 +196,29 @@ async def test_local_ollama_accepts_scheme_less_ollama_host(
             return_value=httpx.Response(200, json={"models": [{"name": "qwen3.5:9b"}]})
         )
         assert await cloud_router.list_local_models() == ["qwen3.5:9b"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "temperature"), [("gpt-6-luna", None), ("gpt-4o", 0.7)]
+)
+async def test_openai_stream_payload(monkeypatch, model, temperature) -> None:
+    """OpenAI reasoning models reject max_tokens and a custom temperature."""
+    import json
+
+    import httpx
+    import respx
+
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: {"OPENAI_API_KEY": "k"})
+    body = 'data: {"choices":[{"delta":{"content":"Hola"}}]}\n\ndata: [DONE]\n\n'
+    with respx.mock:
+        route = respx.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, text=body)
+        )
+        tokens = [t async for t in cloud_router._stream_openai(model, [], 0.7, 64)]
+
+    payload = json.loads(route.calls.last.request.content)
+    assert tokens == ["Hola"]
+    assert payload["max_completion_tokens"] == 64
+    assert "max_tokens" not in payload
+    assert payload.get("temperature") == temperature

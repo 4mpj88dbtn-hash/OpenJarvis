@@ -15,6 +15,11 @@ except ImportError:
     OpenAI = None  # type: ignore[assignment, misc]
 
 
+# whisper-1 leaves the OpenAI API on 2027-02-26; gpt-transcribe replaces it on
+# the same endpoint. OPENJARVIS_OPENAI_STT_MODEL selects another model.
+_DEFAULT_MODEL = "gpt-transcribe"
+
+
 @SpeechRegistry.register("openai")
 class OpenAIWhisperBackend(SpeechBackend):
     """Cloud speech-to-text using OpenAI Whisper API."""
@@ -44,21 +49,23 @@ class OpenAIWhisperBackend(SpeechBackend):
         audio_file = io.BytesIO(audio)
         audio_file.name = f"audio.{ext}"
 
-        kwargs: dict = {"model": "whisper-1", "file": audio_file}
+        model = os.environ.get("OPENJARVIS_OPENAI_STT_MODEL") or _DEFAULT_MODEL
+        kwargs: dict = {"model": model, "file": audio_file}
         if language:
             kwargs["language"] = language
         if hotwords:
             # The API's equivalent of a vocabulary hint.
             kwargs["prompt"] = hotwords
-        kwargs["response_format"] = "verbose_json"
+        # Only whisper-1 returns language and duration through verbose_json.
+        kwargs["response_format"] = "verbose_json" if model == "whisper-1" else "json"
 
         response = self._client.audio.transcriptions.create(**kwargs)
 
         return TranscriptionResult(
             text=getattr(response, "text", str(response)),
-            language=getattr(response, "language", None),
+            language=getattr(response, "language", None) or language,
             confidence=None,
-            duration_seconds=getattr(response, "duration", 0.0),
+            duration_seconds=getattr(response, "duration", None) or 0.0,
             segments=[],
         )
 

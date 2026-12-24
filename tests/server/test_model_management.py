@@ -530,3 +530,16 @@ class TestModelsEndpointExtended:
         assert resp.status_code == 200
         assert [m["id"] for m in resp.json()["data"]] == ["qwen3.5:4b"]
         mock_to_thread.assert_awaited_once_with(engine.list_models)
+
+
+def test_cloud_only_server_lists_its_configured_model():
+    """The web UI needs the configured cloud model to enable sending."""
+    engine = _make_engine(engine_id="cloud", models=["gpt-6-luna", "gpt-6-sol"])
+    engine.is_cloud = True
+    client = TestClient(create_app(engine, "gpt-6-luna", engine_name="cloud"))
+    with patch(
+        "openjarvis.server.cloud_router.list_local_models",
+        new=AsyncMock(return_value=[]),
+    ):
+        data = client.get("/v1/models").json()["data"]
+    assert [m["id"] for m in data] == ["gpt-6-luna"]

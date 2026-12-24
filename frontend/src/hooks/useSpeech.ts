@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
+import { prepareRecording } from '../lib/wav';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
@@ -65,7 +66,8 @@ export function useSpeech() {
         chunksRef.current = [];
 
         try {
-          const result = await transcribeAudio(blob);
+          const recording = await prepareRecording(blob);
+          const result = await transcribeAudio(recording.blob, recording.filename);
           setState('idle');
           resolve(result.text);
         } catch (err) {

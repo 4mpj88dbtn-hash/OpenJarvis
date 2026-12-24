@@ -178,13 +178,21 @@ async def _stream_openai(
     if not api_key:
         raise ValueError(f"{api_key_name} not set — add it in the Cloud Models tab")
 
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": _to_openai_msgs(messages),
-        "temperature": temperature,
-        "max_tokens": max_tokens,
         "stream": True,
     }
+    if api_key_name == "OPENAI_API_KEY":
+        # OpenAI's reasoning models reject max_tokens and a custom temperature.
+        from openjarvis.engine.cloud import _is_openai_reasoning_model
+
+        payload["max_completion_tokens"] = max_tokens
+        if not _is_openai_reasoning_model(model):
+            payload["temperature"] = temperature
+    else:
+        payload["max_tokens"] = max_tokens
+        payload["temperature"] = temperature
 
     async with httpx.AsyncClient(timeout=180) as client:
         async with client.stream(

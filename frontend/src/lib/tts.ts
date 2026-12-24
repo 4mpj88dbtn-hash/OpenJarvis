@@ -36,6 +36,29 @@ let controller: AbortController | null = null;
 let token = 0;
 let healthProbe: Promise<void> | null = null;
 
+/** True once the server failed to synthesize, so later replies skip the attempt. */
+let serverVoiceFailed = false;
+
+const deviceVoiceSupported = (): boolean =>
+  typeof window !== 'undefined'
+  && 'speechSynthesis' in window
+  && typeof SpeechSynthesisUtterance !== 'undefined';
+
+/** Read text with the phone's or computer's own voice, in the page's language. */
+function speakOnDevice(text: string, onEnd: () => void, onError: () => void): void {
+  const utterance = new SpeechSynthesisUtterance(text);
+  const language = navigator.language || 'en-US';
+  const base = language.split('-')[0].toLowerCase();
+  const voices = window.speechSynthesis.getVoices();
+  utterance.lang = language;
+  utterance.voice = voices.find((v) => v.lang.replace('_', '-') === language)
+    ?? voices.find((v) => v.lang.toLowerCase().startsWith(base))
+    ?? null;
+  utterance.onend = onEnd;
+  utterance.onerror = onError;
+  window.speechSynthesis.speak(utterance);
+}
+
 /** Only a stream ending in the active conversation may trigger autoplay. */
 export function shouldAutoplayFinishedReply(
   previousStreamingConversationId: string | null,
@@ -53,6 +76,7 @@ export function shouldAutoplayFinishedReply(
 }
 
 function teardown(): void {
+  if (deviceVoiceSupported()) window.speechSynthesis.cancel();
   if (audio) {
     // Detach first: clearing src re-runs the media load algorithm, which fails
     // on an empty source and dispatches an `error` event. With the handler
@@ -86,11 +110,13 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     if (healthProbe) return healthProbe;
     healthProbe = fetchTtsHealth()
       .then((health) => {
-        set({ available: health.available });
+        serverVoiceFailed = !health.available;
+        set({ available: health.available || deviceVoiceSupported() });
         if (!health.available) healthProbe = null;
       })
       .catch(() => {
-        set({ available: false });
+        serverVoiceFailed = true;
+        set({ available: deviceVoiceSupported() });
         healthProbe = null;
       });
     return healthProbe;
@@ -108,6 +134,19 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     const mine = token;
     teardown();
     set({ state: 'loading', speakingId: id, error: null, errorId: null });
+
+    const useDeviceVoice = () => {
+      const finish = (error: string | null) => {
+        if (mine !== token) return;
+        set({ state: 'idle', speakingId: null, error, errorId: error ? id : null });
+      };
+      set({ state: 'speaking', speakingId: id });
+      speakOnDevice(trimmed, () => finish(null), () => finish('Playback failed'));
+    };
+    if (serverVoiceFailed && deviceVoiceSupported()) {
+      useDeviceVoice();
+      return;
+    }
 
     const ac = new AbortController();
     controller = ac;
@@ -137,7 +176,14 @@ export const useTtsStore = create<TtsStore>((set, get) => ({
     } catch (err) {
       if (mine !== token) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      // A blob means synthesis worked and only playback was refused.
+      const synthesized = objectUrl !== null;
       teardown();
+      if (!synthesized && deviceVoiceSupported()) {
+        serverVoiceFailed = true;
+        useDeviceVoice();
+        return;
+      }
       set({
         state: 'idle',
         speakingId: null,
@@ -159,6 +205,7 @@ export function __resetTtsForTests(): void {
   teardown();
   token = 0;
   healthProbe = null;
+  serverVoiceFailed = false;
   useTtsStore.setState({
     state: 'idle',
     speakingId: null,

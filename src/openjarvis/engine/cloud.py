@@ -33,6 +33,8 @@ PRICING: Dict[str, tuple[float, float]] = {
     "gpt-5": (10.00, 30.00),
     "gpt-5.4": (15.00, 60.00),
     "gpt-5-mini": (0.25, 2.00),
+    "gpt-6-luna": (0.10, 0.50),
+    "gpt-6-sol": (2.00, 10.00),
     "o3-mini": (1.10, 4.40),
     "claude-sonnet-4-20250514": (3.00, 15.00),
     "claude-opus-4-20250514": (15.00, 75.00),
@@ -80,6 +82,8 @@ _OPENAI_MODELS = [
     "gpt-5",
     "gpt-5.4",
     "gpt-5-mini",
+    "gpt-6-luna",
+    "gpt-6-sol",
     "o3-mini",
 ]
 _ANTHROPIC_MODELS = [
@@ -230,10 +234,24 @@ def _is_openai_model(model: str) -> bool:
 def _is_openai_reasoning_model(model: str) -> bool:
     """Check if model is an OpenAI reasoning model that restricts temperature."""
     m = model.lower()
-    # o1/o3 series and gpt-5-mini (all variants) are reasoning models
-    if m.startswith(("o1", "o3")):
+    # o1/o3 series, gpt-6 and gpt-5-mini (all variants) are reasoning models
+    if m.startswith(("o1", "o3", "gpt-6")):
         return True
     return m == "gpt-5-mini" or m.startswith("gpt-5-mini-")
+
+
+# Chat Completions accepts function tools on these models only when
+# reasoning_effort is "none"; leaving it out selects "medium" and the request
+# is rejected. See https://developers.openai.com/api/docs/models/gpt-6-luna.
+_OPENAI_TOOLS_NEED_NO_REASONING = ("gpt-6-luna", "gpt-6-sol", "gpt-5.6")
+
+
+def _allow_openai_tools(model: str, create_kwargs: Dict[str, Any]) -> None:
+    """Turn reasoning off when *model* cannot combine it with function tools."""
+    if create_kwargs.get("tools") and model.lower().startswith(
+        _OPENAI_TOOLS_NEED_NO_REASONING
+    ):
+        create_kwargs["reasoning_effort"] = "none"
 
 
 def _is_unsupported_temperature_error(exc: Exception) -> bool:
@@ -691,6 +709,7 @@ class CloudEngine(InferenceEngine):
         }
         if not _is_openai_reasoning_model(model):
             create_kwargs["temperature"] = temperature
+        _allow_openai_tools(model, create_kwargs)
 
         # Apply structured output / JSON mode
         if response_format is not None:
@@ -1413,6 +1432,7 @@ class CloudEngine(InferenceEngine):
         }
         if not _is_openai_reasoning_model(model):
             create_kwargs["temperature"] = temperature
+        _allow_openai_tools(model, create_kwargs)
         resp = _chat_completion_with_temperature_retry(
             self._openai_client, create_kwargs
         )
@@ -1857,6 +1877,7 @@ class CloudEngine(InferenceEngine):
             }
             if not _is_openai_reasoning_model(model):
                 create_kwargs["temperature"] = temperature
+            _allow_openai_tools(model, create_kwargs)
         resp = _chat_completion_with_temperature_retry(client, create_kwargs)
         for chunk in resp:
             choice = chunk.choices[0] if chunk.choices else None
